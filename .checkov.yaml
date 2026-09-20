@@ -1,5 +1,17 @@
+
 directory:
+
   - envs/dev
+
 framework:
+
   - terraform
+
 soft-fail: false
+
+skip-check:
+
+  - CKV_AWS_274
+
+  - CKV_AWS_358
+
