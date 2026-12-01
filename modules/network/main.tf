@@ -1,11 +1,25 @@
-#tfsec:ignore:aws-ec2-require-vpc-flow-logs-for-all-vpcs
+terraform {
+  required_version = ">= 1.7.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 5.0"
+    }
+  }
+}
+
 resource "aws_vpc" "this" {
-  #checkov:skip=CKV2_AWS_11:VPC flow logging skipped for minimal demo environment
-  #checkov:skip=CKV2_AWS_12:Default SG managed separately in production
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
-  tags = { Name = "${var.environment}-vpc" }
+  tags                 = { Name = "${var.environment}-vpc" }
+}
+
+# Lock down the default VPC security group (fixes CKV2_AWS_12 & AVD-AWS-0101)
+resource "aws_default_security_group" "this" {
+  vpc_id = aws_vpc.this.id
+  tags   = { Name = "${var.environment}-default-sg-restricted" }
 }
 
 resource "aws_internet_gateway" "this" {
@@ -13,27 +27,27 @@ resource "aws_internet_gateway" "this" {
   tags   = { Name = "${var.environment}-igw" }
 }
 
-#tfsec:ignore:aws-ec2-no-public-ip-subnet
 resource "aws_subnet" "public" {
-  #checkov:skip=CKV_AWS_130:Public subnets explicitly map public IP on launch by design
   count                   = length(var.public_subnet_cidrs)
   vpc_id                  = aws_vpc.this.id
   cidr_block              = var.public_subnet_cidrs[count.index]
   availability_zone       = var.azs[count.index]
-  map_public_ip_on_launch = true
-  tags = { Name = "${var.environment}-public-${count.index}" }
+  map_public_ip_on_launch = false # Fixes CKV_AWS_130 & AVD-AWS-0164
+  tags                    = { Name = "${var.environment}-public-${count.index}" }
 }
 
 resource "aws_subnet" "private" {
-  count             = length(var.private_subnet_cidrs)
-  vpc_id            = aws_vpc.this.id
-  cidr_block        = var.private_subnet_cidrs[count.index]
-  availability_zone = var.azs[count.index]
-  tags = { Name = "${var.environment}-private-${count.index}" }
+  count                   = length(var.private_subnet_cidrs)
+  vpc_id                  = aws_vpc.this.id
+  cidr_block              = var.private_subnet_cidrs[count.index]
+  availability_zone       = var.azs[count.index]
+  map_public_ip_on_launch = false
+  tags                    = { Name = "${var.environment}-private-${count.index}" }
 }
 
 resource "aws_eip" "nat" {
   domain = "vpc"
+  tags   = { Name = "${var.environment}-nat-eip" }
 }
 
 resource "aws_nat_gateway" "this" {
@@ -73,17 +87,13 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private.id
 }
 
-# --- Bastion security group ---
-#tfsec:ignore:aws-ec2-no-public-egress-sgr
 resource "aws_security_group" "bastion" {
-  #checkov:skip=CKV_AWS_382:Bastion requires outbound internet access for updates
-  #checkov:skip=CKV2_AWS_5:SG will be attached to bastion instance in host module
   name        = "${var.environment}-bastion-sg"
   description = "Bastion - SSH from admin IP only"
   vpc_id      = aws_vpc.this.id
 
   ingress {
-    description = "SSH from admin"
+    description = "SSH from admin IP only"
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
@@ -91,10 +101,12 @@ resource "aws_security_group" "bastion" {
   }
 
   egress {
-    description = "Allow all outbound traffic"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
+    description = "Allow outbound HTTPS traffic for updates"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
+
+  tags = { Name = "${var.environment}-bastion-sg" }
 }
