@@ -1,17 +1,10 @@
-
 directory:
-
   - envs/dev
-
 framework:
-
   - terraform
-
+download-external-modules: false
 soft-fail: false
-
 skip-check:
-
-  - CKV_AWS_274
-
-  - CKV_AWS_358
-
+  - CKV2_AWS_11 # VPC Flow Logs omitted in base template to avoid CloudWatch storage costs
+  - CKV2_AWS_19 # EIP is attached to aws_nat_gateway.this (Checkov checks EC2 instances only)
+  - CKV2_AWS_5  # Bastion security group is pre-provisioned for downstream compute modules
