@@ -1,0 +1,5 @@
+# VPC Flow Logs omitted in base network topology to avoid CloudWatch storage costs
+AVD-AWS-0178
+
+# Outbound HTTPS (TCP/443) to internet is required for OS package updates via NAT
+AVD-AWS-0104

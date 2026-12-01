@@ -8,50 +8,111 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
-  security-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run Checkov
-        uses: bridgecrewio/checkov-action@master
-        with:
-          directory: envs/dev
-          framework: terraform
-          output_format: cli,json
-          output_file_path: console,checkov-report.json
-
-      - name: Run tfsec
-        uses: aquasecurity/tfsec-action@v1.0.3
-        with:
-          working_directory: envs/dev
-
-      - name: Upload scan report
-        uses: actions/upload-artifact@v4
-        with:
-          name: checkov-report
-          path: envs/dev/checkov-report.json
-
-  terraform:
-    needs: security-scan
+  validate-and-test:
+    name: Terraform Validate, Lint & Mock Test
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: envs/dev
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v5
 
-      - name: Start LocalStack
-        uses: LocalStack/setup-localstack@v0.2.3
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
         with:
-          image-tag: 'latest'
+          terraform_version: "1.11.0"
+          terraform_wrapper: false
 
-      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform Format Check
+        working-directory: .
+        run: terraform fmt -check -recursive
 
-      - name: Terraform Init & Plan
+      - name: Terraform Init (No Backend)
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Mock Tests
+        run: terraform test
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v4
+
+      - name: Run TFLint
+        working-directory: .
         run: |
-          terraform init
-          terraform plan -var="admin_ip_cidr=0.0.0.0/0" -out=tfplan
+          tflint --init
+          tflint --recursive
+
+  security-scan:
+    name: Policy-as-Code Security Gate
+    needs: validate-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Run Checkov
+        id: checkov
+        continue-on-error: true
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          config_file: .checkov.yaml
+          output_format: cli,json
+          output_file_path: console,checkov-report.json
+
+      - name: Write Compliance Summary
+        if: always()
+        run: |
+          python3 - << 'EOF'
+          import json, os
+
+          report_path = "checkov-report.json"
+          summary_file = os.environ["GITHUB_STEP_SUMMARY"]
+
+          if os.path.exists(report_path):
+              with open(report_path) as f:
+                  data = json.load(f)
+              if isinstance(data, list):
+                  passed = sum(item.get("summary", {}).get("passed", 0) for item in data)
+                  failed = sum(item.get("summary", {}).get("failed", 0) for item in data)
+                  skipped = sum(item.get("summary", {}).get("skipped", 0) for item in data)
+              else:
+                  s = data.get("summary", {})
+                  passed, failed, skipped = s.get("passed", 0), s.get("failed", 0), s.get("skipped", 0)
+
+              status = "COMPLIANT" if failed == 0 else "❌ NON-COMPLIANT"
+              with open(summary_file, "a") as out:
+                  out.write(f"## Checkov Policy-as-Code Compliance Summary\n\n")
+                  out.write(f"**Overall Status:** {status}\n\n")
+                  out.write(f"| Metric | Count |\n| :--- | :--- |\n")
+                  out.write(f"| Passed Policies | {passed} |\n")
+                  out.write(f"| Failed Policies | {failed} |\n")
+                  out.write(f"| Skipped (Documented) | {skipped} |\n")
+          EOF
+
+      - name: Upload Checkov Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkov-report
+          path: checkov-report.json
+
+      - name: Enforce Checkov Gate
+        if: steps.checkov.outcome == 'failure'
+        run: exit 1
+
+      - name: Run Trivy misconfig scan (HIGH/CRITICAL gate)
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src \
+            aquasec/trivy:latest config \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --skip-dirs ".terraform,.git" \
+            .
