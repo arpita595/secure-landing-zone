@@ -85,14 +85,14 @@ jobs:
                   s = data.get("summary", {})
                   passed, failed, skipped = s.get("passed", 0), s.get("failed", 0), s.get("skipped", 0)
 
-              status = "COMPLIANT" if failed == 0 else "NON-COMPLIANT"
+              status = "✅ COMPLIANT" if failed == 0 else "❌ NON-COMPLIANT"
               with open(summary_file, "a") as out:
-                  out.write(f"## Checkov Policy-as-Code Compliance Summary\n\n")
+                  out.write(f"## 🛡️ Checkov Policy-as-Code Compliance Summary\n\n")
                   out.write(f"**Overall Status:** {status}\n\n")
                   out.write(f"| Metric | Count |\n| :--- | :--- |\n")
-                  out.write(f"| Passed Policies | {passed} |\n")
-                  out.write(f"| Failed Policies | {failed} |\n")
-                  out.write(f"| Skipped (Documented) | {skipped} |\n")
+                  out.write(f"| ✅ Passed Policies | {passed} |\n")
+                  out.write(f"| ❌ Failed Policies | {failed} |\n")
+                  out.write(f"| ⏭️ Skipped (Documented) | {skipped} |\n")
           EOF
 
       - name: Upload Checkov Report Artifact
