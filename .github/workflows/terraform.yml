@@ -43,7 +43,7 @@ jobs:
         uses: terraform-linters/setup-tflint@v4
       
       - name: Cache TFLint plugins
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.tflint.d/plugins
           key: tflint-aws-plugin-0.38.0-${{ runner.os }}
