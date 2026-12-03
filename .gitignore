@@ -12,6 +12,8 @@ override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
+*.tfvars
+*.tfvars.json
 
 # Scan reports generated locally or in CI
 checkov-report.json
